@@ -1,0 +1,20 @@
+# ~/.ssh/config — OPTIONAL, example only.
+#
+# This whole file is commented out. By default the container uses its single
+# generated SSH identity with standard ssh behaviour, so you don't need anything
+# here. Uncomment / adapt the patterns below only if you want per-service keys
+# (e.g. a distinct key per git host).
+#
+# Generate a key with:  ssh-keygen -t ed25519 -f ~/.ssh/<name>
+# then add the matching ~/.ssh/<name>.pub to that service.
+
+# Example — route a specific host to a specific key:
+#Host github.com
+#    User git
+#    IdentityFile ~/.ssh/github_ed25519
+
+# Example — a git host on a non-standard SSH port:
+#Host git.example.com
+#    Port 2222
+#    User git
+#    IdentityFile ~/.ssh/example_ed25519

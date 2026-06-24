@@ -1,0 +1,24 @@
+# Shared-CA snippet (SAMPLE). Activate by renaming to a *.caddy file:
+#   mv shared-ca.caddy.sample shared-ca.caddy
+# The tracked Caddyfile imports caddy-conf.d/global/*.caddy into its global
+# options block, so this lands alongside Caddy's other global options.
+#
+# What it does: makes Caddy's internal CA use a root cert+key YOU provide instead
+# of generating its own, so several instances can issue certs under ONE root you
+# trust once (instead of a separate self-signed root per instance). The certs are
+# mounted at /certs by docker-compose.override.yml (see the caddy block there);
+# full steps + the trust step are in the README "SSL" section.
+# WARNING: root.key can mint trusted certs for your machine — keep it out of git.
+#
+# Importing a *global* option works on current Caddy but has been version-sensitive;
+# validate if you're on an older Caddy:
+#   docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+pki {
+	ca local {
+		root {
+			cert /certs/root.crt
+			key  /certs/root.key
+		}
+	}
+}

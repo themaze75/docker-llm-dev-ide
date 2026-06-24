@@ -1,0 +1,28 @@
+{
+	# Use Caddy's internal CA — self-signed certs, no public domain needed.
+	local_certs
+	# Verbose logging; handy while setting things up, comment out when stable.
+	debug
+
+	# Per-machine global-options seam. The tracked Caddyfile stays the pristine,
+	# pullable base; drop *.caddy files in caddy-conf.d/global/ (gitignored, mounted
+	# by compose) to add global options like a shared pki/CA. Absolute path; a
+	# zero-match glob is a no-op, so this is harmless when the dir is empty.
+	import /etc/caddy/conf.d/global/*.caddy
+}
+
+# Served hostname comes from $IDE_DOMAIN (.env), defaulting to localhost.
+# The trailing :443 also answers on any other host, but the cert matches
+# $IDE_DOMAIN. For extra local names, add them comma-separated here.
+{$IDE_DOMAIN:localhost}:443, :443 {
+	reverse_proxy vscode:3000
+	tls internal
+
+	# Per-machine site seam — drop *.caddy files in caddy-conf.d/site/ for extra
+	# site directives (e.g. basic_auth, routes). Zero-match glob = no-op.
+	import /etc/caddy/conf.d/site/*.caddy
+
+	log {
+		output stdout
+	}
+}

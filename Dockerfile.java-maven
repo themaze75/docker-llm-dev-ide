@@ -1,0 +1,72 @@
+# Dockerfile.java-maven — Java + Maven variant (FROM base).
+#
+# Enable by setting IDE_DOCKERFILE=Dockerfile.java-maven in .env. `FROM base` is resolved
+# by compose via additional_contexts (service:ide-base), so this builds through compose
+# only (a bare `docker build` can't resolve `base`). The version knobs + .m2 persistence
+# are documented in DECISIONS.md ADR-010; the base/variant split in ADR-011.
+
+FROM base
+
+USER root
+
+# --- Java (Eclipse Temurin via the Adoptium apt repo) — see DECISIONS.md ADR-010 ---
+# JAVA_MAJOR picks the JDK line (LTS by default); apt installs the latest patch within
+# it. To pin an EXACT build (e.g. to match a production JDK) set JAVA_VERSION to an
+# Adoptium deb version string (see `apt-cache madison temurin-${JAVA_MAJOR}-jdk`): the
+# build then pins it and `apt-mark hold`s it. Both are overridable build args wired to
+# .env via docker-compose.yml (empty => the defaults here). Caveat: Adoptium prunes old
+# patch releases from the apt repo, so a very old exact JAVA_VERSION may age out — for
+# that case give Java the tarball+checksum treatment Maven uses below.
+ARG JAVA_MAJOR
+ENV JAVA_MAJOR=${JAVA_MAJOR:-21}
+ARG JAVA_VERSION
+
+RUN mkdir -p /etc/apt/keyrings && \
+	wget -O - https://packages.adoptium.net/artifactory/api/gpg/key/public | tee /etc/apt/keyrings/adoptium.asc && \
+	echo "deb [signed-by=/etc/apt/keyrings/adoptium.asc] https://packages.adoptium.net/artifactory/deb $(awk -F= '/^VERSION_CODENAME/{print $2}' /etc/os-release) main" | tee /etc/apt/sources.list.d/adoptium.list
+
+RUN apt-get update && \
+	if [ -n "${JAVA_VERSION:-}" ]; then \
+		apt-get install -y "temurin-${JAVA_MAJOR}-jdk=${JAVA_VERSION}" && \
+		apt-mark hold "temurin-${JAVA_MAJOR}-jdk"; \
+	else \
+		apt-get install -y "temurin-${JAVA_MAJOR}-jdk"; \
+	fi && \
+	rm -rf /var/lib/apt/lists/*
+
+# --- Maven (official Apache source, pinned + sha512-verified) — ADR-010 ---
+# Apt's Maven is years behind (3.6.x on this base), so Maven comes from the Apache
+# archive instead, pinned like Node (ADR-005). Bump VERSION + CHECKSUM together; the
+# sha512 is the published value at
+#   https://archive.apache.org/dist/maven/maven-3/<VERSION>/binaries/apache-maven-<VERSION>-bin.tar.gz.sha512
+# (Apache publishes sha512, not sha256.) The archive host keeps every release, so a
+# pinned old version stays installable. The ${VAR:=default} forms are the single source
+# of the pinned default and keep a plain `docker build` working. The URL derives the
+# line dir from the version (maven-3 / maven-4) so a future major bump still resolves.
+ARG MAVEN_VERSION
+ARG MAVEN_CHECKSUM
+RUN : "${MAVEN_VERSION:=3.9.16}" \
+	&& : "${MAVEN_CHECKSUM:=831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6}" \
+	&& curl -fsSLO "https://archive.apache.org/dist/maven/maven-${MAVEN_VERSION%%.*}/$MAVEN_VERSION/binaries/apache-maven-$MAVEN_VERSION-bin.tar.gz" \
+	&& echo "$MAVEN_CHECKSUM  apache-maven-$MAVEN_VERSION-bin.tar.gz" | sha512sum -c - \
+	&& tar -xzf "apache-maven-$MAVEN_VERSION-bin.tar.gz" -C /opt \
+	&& rm "apache-maven-$MAVEN_VERSION-bin.tar.gz" \
+	&& ln -s "/opt/apache-maven-$MAVEN_VERSION" /opt/maven
+
+# Switch back to the safe user
+USER 1000
+
+# Persist the Maven local repository regardless of which HOME runs mvn (see §4 /
+# DECISIONS.md ADR-010). The terminal's HOME is the image-baked /home/openvscode-server
+# (NOT persisted across rebuilds), so point its Maven localRepository at the mounted
+# /home/workspace volume. (The Claude/server process already has HOME=/home/workspace,
+# so its default ~/.m2 already resolves to the volume — both converge on one persisted
+# repo.) Maven creates the repository dir on first use, so no mkdir of the volume needed.
+RUN mkdir -p /home/openvscode-server/.m2 && \
+	printf '%s\n' \
+		'<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">' \
+		'  <localRepository>/home/workspace/.m2/repository</localRepository>' \
+		'</settings>' > /home/openvscode-server/.m2/settings.xml
+
+ENV JAVA_HOME=/usr/lib/jvm/temurin-${JAVA_MAJOR}-jdk-amd64
+ENV PATH="${JAVA_HOME}/bin:/opt/maven/bin:${PATH}"

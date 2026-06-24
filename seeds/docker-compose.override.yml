@@ -1,0 +1,46 @@
+# docker-compose.override.yml
+#
+# Per-machine settings. Docker Compose merges this on top of
+# docker-compose.yml automatically (no -f flag needed), so the base file
+# can stay pristine and pullable while your local tweaks live here.
+#
+# Copied to ./docker-compose.override.yml by bootstrap.sh and gitignored.
+# Everything below is commented out: to enable something, uncomment the
+# structural keys (services:, then the service block) AND the option you want.
+
+# services:
+#   vscode:
+#     # Direct host access to the IDE, bypassing Caddy. The base compose keeps the
+#     # IDE internal-only (reached via Caddy on HTTPS_PORT); uncomment to also
+#     # publish it straight on the host. NOTE: no HTTPS and no auth — debugging
+#     # only. Uses VSCODE_PORT from .env.
+#     ports:
+#       - "${VSCODE_PORT:-3000}:3000"
+#
+#     # Pin internal hostnames to LAN IPs — writes static /etc/hosts entries inside
+#     # the container (like `docker run --add-host`), so it can reach LAN boxes
+#     # (e.g. a private GitLab) by name. Independent of the Docker network/DNS.
+#     extra_hosts:
+#       - "gitlab.example.com:192.168.3.98"
+#
+#     # Extra persistent mount — example pattern. NOTE: /home/workspace is already
+#     # bind-mounted (see docker-compose.yml), so anything under it — your code,
+#     # ~/.continue, tool config — ALREADY persists and needs no mount here. Add one
+#     # only for state that lives ELSEWHERE in the container (a cache/tool dir outside
+#     # the home). If you do, also create the host dir (or add it to bootstrap.sh) and
+#     # gitignore it.
+#     volumes:
+#       - ./my-tool-state:/home/openvscode-server/.some-tool
+#
+#   caddy:
+#     # Shared-CA recipe (advanced, optional): give every Caddy the same root CA
+#     # cert+key so multiple instances issue certs under ONE root you trust once,
+#     # instead of a separate self-signed root per instance. Full steps — including
+#     # the matching pki snippet that goes in caddy-conf.d/global/ — are in the
+#     # README "SSL" section.
+#     #
+#     # caddy-ca/ is gitignored and holds root.crt + root.key; pull them from your
+#     # first setup's caddy_data volume. ⚠️ root.key can mint trusted certs for your
+#     # machine — treat it as identity data and keep it OUT of git.
+#     volumes:
+#       - ./caddy-ca:/certs:ro

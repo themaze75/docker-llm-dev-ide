@@ -1,0 +1,53 @@
+# https://docs.litellm.ai/docs/proxy/configs
+# https://models.litellm.ai/
+model_list:
+  # Best for: Summarization, basic chat, and pruning context.
+  - model_name: gemini-flash
+    litellm_params:
+      model: gemini/gemini-3-flash-preview
+      api_key: "os.environ/GEMINI_API_KEY"
+      rpm: 15 # Free tier limit (adjust if you move to paid)
+      tpm: 1000000
+
+  - model_name: gemini-pro-writing
+    litellm_params:
+      model: gemini/gemini-3.1-pro-preview
+      api_key: "os.environ/GEMINI_API_KEY"
+      reasoning_effort: "high"
+
+  - model_name: gemini-pro-brainstorm
+    litellm_params:
+      model: gemini/gemini-3.1-pro-preview
+      api_key: "os.environ/GEMINI_API_KEY"
+      reasoning_effort: "medium"
+
+  - model_name: gemini-pro-low
+    litellm_params:
+      model: gemini/gemini-3.1-pro-preview
+      api_key: "os.environ/GEMINI_API_KEY"
+      # Gemini 3 features for 2026:
+      # 'low' reasoning effort keeps costs down on the free tier.
+      reasoning_effort: "low"
+
+  # --- Other providers (uncomment + add the matching key in .env) ---
+  # - model_name: claude
+  #   litellm_params:
+  #     model: anthropic/claude-sonnet-4-6
+  #     api_key: "os.environ/ANTHROPIC_API_KEY"
+  # - model_name: openrouter-auto
+  #   litellm_params:
+  #     model: openrouter/auto
+  #     api_key: "os.environ/OPENROUTER_API_KEY"
+
+general_settings:
+  # Pulled from .env so there is a single source of truth for the key.
+  master_key: "os.environ/LITELLM_MASTER_KEY"
+  database_type: "proxy_lite"      # Uses a local file to track costs/usage
+  # --- THE ULTIMATE GUARDRAIL ---
+  # If your total spend across all Gemini models hits the budget below,
+  # LiteLLM will block all further requests for the budget duration.
+  max_budget: 5.00
+  budget_duration: "24h"
+
+litellm_settings:
+  set_verbose: true # Log every request to the terminal so you can see "The Receipt"

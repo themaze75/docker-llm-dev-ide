@@ -1,0 +1,136 @@
+services:
+  # --- LAYER 1: THE GATEWAY (LiteLLM) ---
+  # Acts as the broker between your IDE and providers like Gemini/Claude.
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest # Use official GHCR image for security
+    restart: unless-stopped
+    # Optional service — only starts when the "litellm" profile is active.
+    # COMPOSE_PROFILES in .env enables it by default; clear it to skip the gateway.
+    profiles: ["litellm"]
+    ports:
+      - "${LITELLM_PORT:-4000}:4000" # Gateway API & Dashboard
+    volumes:
+      # Mapping your local config folder to the container's expected path
+      - ./litellm_config:/app/config
+    environment:
+      # Keys come from .env and are all optional — the ":-" default makes an unset
+      # key interpolate to empty (no "variable not set" warning) instead of
+      # failing. A key only matters if a model in litellm_config/config.yaml uses it.
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY} # Internal key to access the gateway
+    command: [
+      "--config", "/app/config/config.yaml",
+      "--detailed_debug"                     # Useful for your initial experiments
+    ]
+
+  # --- BUILD-ONLY: the shared foundation image (Dockerfile.base) ---
+  # Not meant to run — it only produces the `base` image that every IDE variant does
+  # `FROM`. Compose builds it on demand because the vscode service references it as a build
+  # context (additional_contexts: base -> service:ide-base). It's the pin home for the base
+  # image + Node (ADR-004/005); see DECISIONS.md ADR-011.
+  #
+  # Kept out of `up` via `deploy.replicas: 0`, NOT a profile: a `profiles:`-gated service is
+  # INVISIBLE to additional_contexts and makes the build fail with "unknown service
+  # ide-base" (learned the hard way — ADR-011). With replicas:0 the service stays visible to
+  # the build graph, but `up` starts zero containers of it. If your compose ever still
+  # starts it, neutralize at runtime with `docker compose up --scale ide-base=0`, or build
+  # the base explicitly first: `docker compose build ide-base`.
+  ide-base:
+    build:
+      context: .
+      dockerfile: Dockerfile.base
+      args:
+        IDE_BASE_IMAGE: ${IDE_BASE_IMAGE:-}     # base image (ADR-004)
+        NODE_VERSION: ${NODE_VERSION:-}         # bump together with NODE_CHECKSUM
+        NODE_CHECKSUM: ${NODE_CHECKSUM:-}       # sha256 of node-v<VERSION>-linux-x64.tar.xz
+    deploy:
+      replicas: 0          # defined + buildable, but `up` starts no container of it
+
+  # --- LAYER 2: THE IDE (OpenVSCode Server) ---
+  # The web-based VS Code environment.
+  vscode:
+    entrypoint: ["/bin/bash", "/usr/local/bin/init-ide.sh"]
+    build:
+      context: .
+      # Which IDE variant to build. Default = Dockerfile (the lean vanilla variant); set
+      # IDE_DOCKERFILE=Dockerfile.java-maven in .env for the JVM stack, or point it at your
+      # own Dockerfile.<stack>. Every variant does `FROM base`, resolved here to the
+      # ide-base service's image via additional_contexts. (ADR-011)
+      dockerfile: ${IDE_DOCKERFILE:-Dockerfile}
+      additional_contexts:
+        base: "service:ide-base"
+      args:
+        # Variant build args (consumed by Dockerfile.java-maven). Set in .env to override;
+        # empty => the Dockerfile's pinned default. The base image + Node pins live on the
+        # ide-base service above, not here. NOTE: building the vanilla Dockerfile emits a
+        # harmless "build arg not consumed" warning for these four.
+        JAVA_MAJOR: ${JAVA_MAJOR:-}             # JDK line (default 21 LTS); apt floats the patch
+        JAVA_VERSION: ${JAVA_VERSION:-}         # optional EXACT Adoptium deb pin (match prod) — ADR-010
+        MAVEN_VERSION: ${MAVEN_VERSION:-}       # bump together with MAVEN_CHECKSUM
+        MAVEN_CHECKSUM: ${MAVEN_CHECKSUM:-}     # sha512 of apache-maven-<VERSION>-bin.tar.gz
+    restart: unless-stopped
+    # No host port published on purpose: the IDE is reached only through Caddy
+    # (HTTPS, on HTTPS_PORT), which proxies it over the internal network as
+    # `vscode:3000`. Keeping it internal removes the unauthenticated direct path
+    # and leaves Caddy's port as the only one to deconflict. To expose the IDE
+    # directly for debugging (bypasses Caddy/HTTPS/auth), uncomment the ports
+    # block in docker-compose.override.yml. (ADR-006)
+    volumes:
+      # This is where your code lives. It persists even if the container is deleted.
+      - ./workspace:/home/workspace:cached
+      # Map the initialization script as Read-Only
+      - ./init-ide.sh:/usr/local/bin/init-ide.sh:ro
+      # SSH config/keys mounted at runtime instead of baked into the image (ADR-003).
+      # Read-write so ssh can update known_hosts. Own these files as your uid on the host.
+      - ./ide-ssh:/home/openvscode-server/.ssh
+    environment:
+      # Customizes the VS Code behavior
+      - OPENVSCODE_SERVER_ROOT=/home/.openvscode-server
+      # Connection token = the IDE's auth (REQUIRED, enforced by init-ide.sh).
+      # bootstrap.sh generates VSCODE_CONNECTION_TOKEN in .env; an empty value makes
+      # the entrypoint refuse to start (there is no unauthenticated mode). See ADR-009.
+      - CONNECTION_TOKEN=${VSCODE_CONNECTION_TOKEN}
+    # for exploration, though you can switch to a limited user later.
+    user: "1000:1000"
+    security_opt:
+      - no-new-privileges:true # Prevent the AI from ever escalating to root
+    cap_drop:
+      - ALL # Drop every kernel capability
+    cap_add:
+      - CHOWN # Allow the script to fix file ownership
+      - SETUID # Needed for some VS Code internal processes
+
+  # --- LAYER 3 : The https reverse proxy
+  caddy:
+    image: caddy:latest
+    restart: unless-stopped
+    ports:
+      - "${HTTPS_PORT:-3443}:443"
+    environment:
+      # Hostname Caddy mints a self-signed cert for (see Caddyfile).
+      - IDE_DOMAIN=${IDE_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      # Per-machine proxy-config seam (Caddy's analogue of the compose override):
+      # the Caddyfile imports conf.d/{global,site}/*.caddy. Drop local *.caddy
+      # snippets in ./caddy-conf.d to extend the proxy without touching the tracked
+      # Caddyfile. Empty = no-op. bootstrap.sh creates the dir; it's gitignored.
+      - ./caddy-conf.d:/etc/caddy/conf.d:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - vscode
+
+# No explicit `networks:` or `container_name:` anywhere, on purpose: Compose
+# names every resource after the project (the folder name, or COMPOSE_PROJECT_NAME
+# in .env) — e.g. <project>-vscode-1 attached to network <project>_default. That
+# lets several copies of this stack run side by side with no name/network
+# collisions, and service-name DNS (Caddy -> `vscode:3000`) works regardless.
+# Don't re-add fixed names unless you specifically want to forbid a 2nd instance.
+# (ADR-007)
+
+volumes:
+  caddy_data:
+  caddy_config:

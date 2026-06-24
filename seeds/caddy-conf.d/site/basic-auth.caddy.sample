@@ -1,0 +1,25 @@
+# Basic auth for the IDE (SAMPLE — optional, advanced). Activate by renaming to a
+# *.caddy file:
+#   mv basic-auth.caddy.sample basic-auth.caddy
+# The tracked Caddyfile imports caddy-conf.d/site/*.caddy INTO the IDE site block,
+# so this basic_auth directive guards the proxied IDE.
+#
+# This stacks ON TOP OF the connection token: with both on, the browser first
+# prompts for the Caddy username/password, and the IDE still needs the ?tkn=... from
+# your bootstrap URL. Two gates (defense in depth) — intended for the LAN/VM-exposed
+# tier, overkill for a loopback-only workstation.
+#   (Open question for when we wire this properly: should enabling basic_auth let us
+#    DROP the connection token instead of stacking? See DECISIONS.md ADR-009.)
+#
+# Caddy needs a BCRYPT HASH, never the plaintext password. Generate one with the Caddy
+# image you already have — no local Caddy install needed:
+#   docker run --rm caddy caddy hash-password --plaintext 'your-password-here'
+# Paste the printed hash into the line below.
+#
+# The directive is `basic_auth` on Caddy v2.8+ (older Caddy: `basicauth`); the pinned
+# `caddy:latest` here uses `basic_auth`.
+#
+# basic_auth {
+#     # <username>  <bcrypt-hash-from-the-command-above>
+#     myuser  $2a$14$REPLACE.ME.WITH.A.REAL.HASH.FROM.hash-password.command.0123456789
+# }

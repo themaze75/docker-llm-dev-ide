@@ -1,0 +1,14 @@
+# Per-user config, seeded from ./seeds by bootstrap.sh
+/.env
+/ide-ssh/
+/litellm_config/
+/docker-compose.override.yml
+
+# Runtime data / volume mounts
+/workspace/
+/caddy-conf.d/
+/caddy-ca/
+/vscode_extensions/
+/vscode_data/
+/m2_repo/
+/continue/

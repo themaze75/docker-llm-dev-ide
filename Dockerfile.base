@@ -1,0 +1,67 @@
+# Dockerfile.base — foundation image for the IDE (build-only).
+#
+# Vanilla OpenVSCode Server + system deps + Node + the SSH mount point. Every run
+# target does `FROM base` (Dockerfile = vanilla default, Dockerfile.<stack> = variants);
+# compose resolves `base` to THIS image via additional_contexts (service:ide-base) and
+# builds it first as a dependency. It is never started as a container (the ide-base
+# service is profile-gated out of `up`). See DECISIONS.md ADR-011 (split) + ADR-004/005
+# (the IDE_BASE_IMAGE / NODE pins, which live here).
+#
+# Base IDE image, pinned to a digest for reproducible builds: every clone gets the exact
+# same base. Override via the IDE_BASE_IMAGE build arg (wired to .env through the ide-base
+# service in docker-compose.yml) to move ahead — a newer pinned version or the rolling
+# :latest. The ${VAR:-default} form keeps this working for a plain
+# `docker build -f Dockerfile.base .` with no --build-arg. To bump the pin, edit the
+# default here (its single source of truth). Canonical registry is Docker Hub
+# gitpod/openvscode-server (actively maintained; there is no Gitpod GHCR image).
+ARG IDE_BASE_IMAGE
+FROM ${IDE_BASE_IMAGE:-gitpod/openvscode-server:1.105.1@sha256:236821ee7c8f9284b7f94799d4b66bc465926f435ac323af03e50bfb503c1ca1}
+
+USER root
+
+# rm of apt lists keeps this base layer slim — without it the lists persist in
+# this layer even though a later RUN deletes them from the final merged view.
+RUN apt-get update && apt-get install -y \
+	wget \
+	openssh-client \
+	apt-transport-https \
+	gnupg \
+	ca-certificates \
+	curl \
+	xz-utils \
+	zip \
+	unzip && \
+	rm -rf /var/lib/apt/lists/*
+
+# Node.js (see nodejs.org/dist). Pinned version + sha256 of the linux-x64 tarball
+# for a verified, reproducible install. Both are overridable build args (wired to
+# .env via the ide-base service in docker-compose.yml); the ${VAR:=default} forms in
+# the RUN below are the single source of the pinned default and keep a plain
+# `docker build -f Dockerfile.base .` working. Same override pattern as
+# IDE_BASE_IMAGE (ADR-004).
+#
+# IMPORTANT — the checksum is tied to the exact version. If you bump NODE_VERSION
+# you MUST also set NODE_CHECKSUM to the matching sha256 from
+#   https://nodejs.org/dist/v<VERSION>/SHASUMS256.txt
+# (the node-v<VERSION>-linux-x64.tar.xz line). The build verifies it and fails on
+# a mismatch. linux-x64 only (amd64) — consistent with the base-image pin.
+ARG NODE_VERSION
+ARG NODE_CHECKSUM
+
+RUN : "${NODE_VERSION:=24.14.1}" \
+    && : "${NODE_CHECKSUM:=84d38715d449447117d05c3e71acd78daa49d5b1bfa8aacf610303920c3322be}" \
+    && curl -fsSLO "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz" \
+    && echo "$NODE_CHECKSUM  node-v$NODE_VERSION-linux-x64.tar.xz" | sha256sum -c - \
+    && tar -xJf "node-v$NODE_VERSION-linux-x64.tar.xz" -C /usr/local --strip-components=1 \
+    && rm "node-v$NODE_VERSION-linux-x64.tar.xz" \
+    && ln -s /usr/local/bin/node /usr/local/bin/nodejs
+
+# SSH keys are NOT baked into the image (see DECISIONS.md, ADR-003). They are
+# bind-mounted at runtime by compose (./ide-ssh -> ~/.ssh, read-write); init-ide.sh
+# normalizes their permissions on startup. Here we only prepare the mount point.
+RUN mkdir -p /home/openvscode-server/.ssh && \
+	chown 1000:1000 /home/openvscode-server/.ssh && \
+	chmod 700 /home/openvscode-server/.ssh
+
+# Switch back to the safe user
+USER 1000

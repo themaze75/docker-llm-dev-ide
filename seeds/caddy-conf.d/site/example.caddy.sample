@@ -1,0 +1,8 @@
+# Site snippet (SAMPLE). Activate by renaming to a *.caddy file:
+#   mv example.caddy.sample example.caddy
+# The tracked Caddyfile imports caddy-conf.d/site/*.caddy INTO the IDE site block,
+# so put site-scoped directives here (headers, routes, basic_auth, ...). Unlike
+# global options, importing site directives is fully supported by Caddy.
+#
+# Trivial example — add a response header (uncomment to use):
+# header X-Local-Note "served via a per-machine site snippet"
